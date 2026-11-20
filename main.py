@@ -1,7 +1,8 @@
-from fastapi import FastAPI, Request
+from typing import Optional
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 app = FastAPI(title="Task Management CRUD API")
 
@@ -29,6 +30,45 @@ class TaskCreate(BaseModel):
         return v.strip()
 
 
+class TaskUpdate(BaseModel):
+    title: Optional[str] = Field(
+        default=None,
+        description="Updated task title",
+        example="Learn FastAPI advanced"
+    )
+    done: Optional[StrictBool] = Field(
+        default=None,
+        description="Updated task status",
+        example=True
+    )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            if not isinstance(v, str):
+                raise ValueError("Title must be a string")
+            if not v.strip():
+                raise ValueError("Title cannot be empty")
+            return v.strip()
+        return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_non_empty(cls, data):
+        if not isinstance(data, dict):
+            raise ValueError("Invalid request body")
+        if not data:
+            raise ValueError("Request body cannot be empty")
+        if "title" not in data and "done" not in data:
+            raise ValueError("At least one field ('title' or 'done') must be provided")
+        if "title" in data and data["title"] is None:
+            raise ValueError("Title must be a string")
+        if "done" in data and data["done"] is None:
+            raise ValueError("Done must be a boolean")
+        return data
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
@@ -38,14 +78,18 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         msg = first.get("msg", "")
         if "Value error, " in msg:
             error_message = msg.replace("Value error, ", "")
+        elif "bool" in err_type:
+            error_message = "Done must be a boolean"
+        elif "string" in err_type:
+            error_message = "Title must be a string"
         elif err_type == "missing":
             loc = first.get("loc", [])
             field_name = loc[-1] if loc else "title"
             error_message = f"{str(field_name).capitalize()} is required"
-        elif "string" in err_type:
-            error_message = "Title must be a string"
+        elif "json_invalid" in err_type:
+            error_message = "Invalid JSON body"
         else:
-            error_message = "Title is required"
+            error_message = "Invalid request body"
     else:
         error_message = "Invalid request body"
     return JSONResponse(status_code=400, content={"error": error_message})
@@ -94,3 +138,30 @@ def create_task(payload: TaskCreate):
     }
     tasks.append(new_task)
     return JSONResponse(status_code=201, content=new_task)
+
+
+@app.put("/tasks/{id}")
+def update_task(id: int, payload: TaskUpdate):
+    task = next((t for t in tasks if t["id"] == id), None)
+    if task is None:
+        return JSONResponse(
+            status_code=404,
+            content={"error": f"Task {id} not found"}
+        )
+    if payload.title is not None:
+        task["title"] = payload.title
+    if payload.done is not None:
+        task["done"] = payload.done
+    return task
+
+
+@app.delete("/tasks/{id}", status_code=204)
+def delete_task(id: int):
+    task = next((t for t in tasks if t["id"] == id), None)
+    if task is None:
+        return JSONResponse(
+            status_code=404,
+            content={"error": f"Task {id} not found"}
+        )
+    tasks.remove(task)
+    return Response(status_code=204)
