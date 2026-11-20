@@ -1,10 +1,14 @@
-from typing import Optional
+from typing import List, Optional
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
-app = FastAPI(title="Task Management CRUD API")
+app = FastAPI(
+    title="Task Management CRUD API",
+    description="FlyRank Backend Track — W2 A1: In-memory Task Management CRUD API built with FastAPI and Uvicorn.",
+    version="1.0.0",
+)
 
 # In-memory storage with initial sample tasks
 tasks = [
@@ -17,8 +21,30 @@ tasks = [
 id_counter = 3
 
 
+# --- Schemas ---
+
+class TaskResponse(BaseModel):
+    id: int = Field(..., description="Unique task identifier", example=1)
+    title: str = Field(..., description="Task title", example="Learn Python")
+    done: bool = Field(..., description="Task completion status", example=False)
+
+
+class ErrorResponse(BaseModel):
+    error: str = Field(..., description="Error message description", example="Task 99 not found")
+
+
+class RootResponse(BaseModel):
+    name: str = Field(..., example="Task API")
+    version: str = Field(..., example="1.0")
+    endpoints: List[str] = Field(..., example=["/tasks"])
+
+
+class HealthResponse(BaseModel):
+    status: str = Field(..., example="ok")
+
+
 class TaskCreate(BaseModel):
-    title: str = Field(..., description="Task title", example="Buy milk")
+    title: str = Field(..., description="Task title (must be a non-empty string)", example="Buy milk")
 
     @field_validator("title")
     @classmethod
@@ -33,12 +59,12 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     title: Optional[str] = Field(
         default=None,
-        description="Updated task title",
+        description="Updated task title (must be a non-empty string)",
         example="Learn FastAPI advanced"
     )
     done: Optional[StrictBool] = Field(
         default=None,
-        description="Updated task status",
+        description="Updated task completion status (boolean only)",
         example=True
     )
 
@@ -69,6 +95,8 @@ class TaskUpdate(BaseModel):
         return data
 
 
+# --- Exception Handlers ---
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
@@ -95,7 +123,15 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=400, content={"error": error_message})
 
 
-@app.get("/")
+# --- Endpoints ---
+
+@app.get(
+    "/",
+    response_model=RootResponse,
+    tags=["General"],
+    summary="Root Information",
+    description="Returns basic API metadata and list of available endpoints."
+)
 def read_root():
     return {
         "name": "Task API",
@@ -104,19 +140,40 @@ def read_root():
     }
 
 
-@app.get("/health")
+@app.get(
+    "/health",
+    response_model=HealthResponse,
+    tags=["General"],
+    summary="Health Check",
+    description="Health check endpoint verifying server availability."
+)
 def read_health():
     return {
         "status": "ok"
     }
 
 
-@app.get("/tasks")
+@app.get(
+    "/tasks",
+    response_model=List[TaskResponse],
+    tags=["Tasks"],
+    summary="Get All Tasks",
+    description="Returns the full list of tasks currently stored in memory."
+)
 def get_tasks():
     return tasks
 
 
-@app.get("/tasks/{id}")
+@app.get(
+    "/tasks/{id}",
+    response_model=TaskResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Task not found"}
+    },
+    tags=["Tasks"],
+    summary="Get Task by ID",
+    description="Returns a single task by its integer ID. Returns 404 if not found."
+)
 def get_task(id: int):
     task = next((t for t in tasks if t["id"] == id), None)
     if task is None:
@@ -127,7 +184,18 @@ def get_task(id: int):
     return task
 
 
-@app.post("/tasks", status_code=201)
+@app.post(
+    "/tasks",
+    status_code=201,
+    response_model=TaskResponse,
+    responses={
+        201: {"description": "Task created successfully"},
+        400: {"model": ErrorResponse, "description": "Validation error (missing/empty/invalid title)"}
+    },
+    tags=["Tasks"],
+    summary="Create a Task",
+    description="Creates a new task. Automatically assigns next available ID and sets done to false."
+)
 def create_task(payload: TaskCreate):
     global id_counter
     id_counter += 1
@@ -140,7 +208,18 @@ def create_task(payload: TaskCreate):
     return JSONResponse(status_code=201, content=new_task)
 
 
-@app.put("/tasks/{id}")
+@app.put(
+    "/tasks/{id}",
+    response_model=TaskResponse,
+    responses={
+        200: {"description": "Task updated successfully"},
+        400: {"model": ErrorResponse, "description": "Validation error (empty body or invalid field types)"},
+        404: {"model": ErrorResponse, "description": "Task not found"}
+    },
+    tags=["Tasks"],
+    summary="Update a Task",
+    description="Updates title and/or done status of an existing task by ID."
+)
 def update_task(id: int, payload: TaskUpdate):
     task = next((t for t in tasks if t["id"] == id), None)
     if task is None:
@@ -155,7 +234,17 @@ def update_task(id: int, payload: TaskUpdate):
     return task
 
 
-@app.delete("/tasks/{id}", status_code=204)
+@app.delete(
+    "/tasks/{id}",
+    status_code=204,
+    responses={
+        204: {"description": "Task deleted successfully (empty response body)"},
+        404: {"model": ErrorResponse, "description": "Task not found"}
+    },
+    tags=["Tasks"],
+    summary="Delete a Task",
+    description="Deletes a task by ID. Returns HTTP 204 with an empty body."
+)
 def delete_task(id: int):
     task = next((t for t in tasks if t["id"] == id), None)
     if task is None:
